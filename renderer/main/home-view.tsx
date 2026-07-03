@@ -1,65 +1,137 @@
-// EXAMPLE VIEW - Replace this entire component
-//
-// This template uses IPC APIs with a secure preload pattern.
-//
-// === SECURITY MODEL ===
-// - Renderer code should NOT import ipcRenderer directly
-// - Use contextBridge in a preload script to expose specific APIs
-// - Channel names follow channel naming convention: "module:method" (e.g., "dialog:showOpenDialog")
-//
-// === PRELOAD SCRIPT (preload.ts) ===
-// ```
-// import { ipcRenderer, contextBridge } from '@glaze/core/preload';
-//
-// contextBridge.exposeInMainWorld('myAppAPI', {
-//   getInfo: () => ipcRenderer.invoke('app:getInfo'),
-//   saveFile: (name: string, data: string) => ipcRenderer.invoke('file:save', { name, data }),
-//   showOpenDialog: (options: any) => ipcRenderer.invoke('dialog:showOpenDialog', options),
-// });
-// ```
-//
-// === RENDERER CODE (your components) ===
-// ```
-// // Only use the exposed API - no direct ipcRenderer access
-// const info = await window.myAppAPI.getInfo();
-// await window.myAppAPI.saveFile('test.txt', 'hello');
-// const result = await window.myAppAPI.showOpenDialog({ properties: ['openFile'] });
-// ```
-//
-// === BACKEND HANDLERS (main/handlers/index.ts) ===
-// ```
-// import { ipcMain, dialog } from '@glaze/core/backend';
-//
-// // Custom handler
-// ipcMain.handle('app:getInfo', async () => {
-//   return { name: 'My App', version: '1.0.0' };
-// });
-//
-// // Built-in modules work directly through the Glaze APIs
-// // The native API handlers are already registered for:
-// //   dialog:showOpenDialog, dialog:showSaveDialog, dialog:showMessageBox
-// //   shell:openPath, shell:openExternal, shell:trashItem, shell:beep
-// //   screen:getPrimaryDisplay, screen:getAllDisplays, etc.
-// //   clipboard:readText, clipboard:writeText
-// //   nativeTheme:getInfo, nativeTheme:setThemeSource
-// //   Menu:setApplicationMenu, Menu:popup
-// ```
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  Button,
+  Input,
+  Toolbar,
+  ToolbarActions,
+  ToolbarContent,
+  ToolbarTitle,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  toast,
+} from "@glaze/core/components";
+import { Loader2, Settings } from "lucide-react";
 
-import { Toolbar, ToolbarContent, ToolbarTitle } from "@glaze/core/components";
+import { SetupGate } from "./components/setup-gate";
+import { SearchResults } from "./components/search-results";
+import { NowPlaying } from "./components/now-playing";
+import { searchSongs } from "./lib/apple-music";
+import { player, usePlayer } from "./lib/player";
 
-declare const __APP_DISPLAY_NAME__: string | undefined;
+function useDebounced<T>(value: T, ms: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return debounced;
+}
 
-export function HomeView() {
+function Player() {
+  const [term, setTerm] = useState("");
+  const debounced = useDebounced(term, 350);
+  const { connected, currentTrack } = usePlayer();
+
+  const searchQuery = useQuery({
+    queryKey: ["search", debounced],
+    queryFn: () => searchSongs(debounced),
+    enabled: debounced.trim().length > 0,
+  });
+
+  const connect = async () => {
+    try {
+      await player.connect();
+      toast.success("Apple Music account connected");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Sign-in failed");
+    }
+  };
+
+  const bg = currentTrack?.bgColor;
+  const gradient = bg
+    ? { background: `radial-gradient(120% 120% at 15% 0%, #${bg}, transparent 55%)` }
+    : undefined;
+
   return (
-    <div className="h-full flex flex-col">
+    <div className="relative flex h-full flex-col overflow-hidden">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 opacity-30 transition-[background] duration-700"
+        style={gradient}
+      />
+
       <Toolbar>
         <ToolbarContent>
-          <ToolbarTitle>{/* Page title */}</ToolbarTitle>
+          <ToolbarTitle>Harmony</ToolbarTitle>
         </ToolbarContent>
+        <ToolbarActions>
+          {!connected ? (
+            <Button variant="glass" size="large" onClick={connect}>
+              Connect Apple Music
+            </Button>
+          ) : null}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="glass"
+                size="large"
+                iconOnly
+                aria-label="Settings"
+                onClick={() => window.glazeAPI.glaze.ipc.invoke("window:openSettings")}
+              >
+                <Settings className="size-4.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Settings</TooltipContent>
+          </Tooltip>
+        </ToolbarActions>
       </Toolbar>
-      <div className="h-full flex flex-col gap-2 w-full text-center absolute inset-0 justify-center items-center">
-        <h1 className="text-heading1 font-normal shimmer-text">{__APP_DISPLAY_NAME__ || "Glaze App"}</h1>
+
+      <div className="relative flex min-h-0 flex-1">
+        <div className="flex w-[380px] shrink-0 flex-col border-r border-separator">
+          <div className="shrink-0 px-3 py-2">
+            <Input
+              value={term}
+              onChange={(e) => setTerm(e.target.value)}
+              placeholder="Search songs, artists, albums"
+            />
+          </div>
+          <div className="min-h-0 flex-1">
+            <SearchResults
+              term={debounced}
+              results={searchQuery.data ?? []}
+              isLoading={searchQuery.isFetching}
+              error={(searchQuery.error as Error | null) ?? null}
+            />
+          </div>
+        </div>
+        <div className="min-w-0 flex-1">
+          <NowPlaying connected={connected} onConnect={connect} />
+        </div>
       </div>
     </div>
   );
+}
+
+export function HomeView() {
+  const statusQuery = useQuery({
+    queryKey: ["music", "status"],
+    queryFn: () => window.glazeAPI.glaze.ipc.invoke<{ configured: boolean }>("music:getStatus"),
+  });
+
+  if (statusQuery.isLoading) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <Loader2 className="size-6 animate-spin text-tertiary" />
+      </div>
+    );
+  }
+
+  if (!statusQuery.data?.configured) {
+    return <SetupGate />;
+  }
+
+  return <Player />;
 }

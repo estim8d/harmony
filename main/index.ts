@@ -8,7 +8,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
 
-import { app, BrowserWindow, Menu, logger, initDevToolsButtonState } from "@glaze/core/backend";
+import { app, BrowserWindow, Menu, logger, initDevToolsButtonState, nativeTheme } from "@glaze/core/backend";
 
 import { registerHandlers } from "./handlers/index.js";
 import { getPreloadPath, getWindowUrl } from "./windows/window-paths.js";
@@ -209,6 +209,9 @@ app.whenReady().then(async () => {
   });
 
   await devHarness?.runParityAutotestIfRequested();
+
+  // Harmony is a modern dark, artwork-driven player — default to dark chrome.
+  nativeTheme.themeSource = "dark";
 
   await setupApplicationMenu();
 
